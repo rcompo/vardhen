@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vardhen</title>
+<meta name="description" content="Vardhen, the counting-house game of Gullor: a board game for two.">
+<meta name="theme-color" content="#e8dabd">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vardhen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<style>
+  :root{
+    color-scheme:only light;
+    --ink:#241a12; --ink-soft:#5b4a3a; --rule:#c9b79c;
+    --parch:#efe3cd; --parch-2:#e5d6ba; --parch-3:#f6eeda;
+    --gold:#a5762a; --red:#8e3222; --green:#4a6b32;
+  }
+  *{box-sizing:border-box}
+  html{
+    background:
+      radial-gradient(120% 90% at 50% 0%, #f6eeda 0%, #e8dabd 60%, #dccaa8 100%)
+      no-repeat fixed,
+      #e8dabd;
+  }
+  html,body{margin:0;padding:0}
+  body{
+    background:transparent;
+    color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+    min-height:100vh; padding:22px 16px 60px;
+  }
+  .wrap{max-width:1060px;margin:0 auto}
+  header{text-align:center;margin-bottom:6px}
+  h1{
+    font-size:clamp(30px,6vw,46px); margin:0; letter-spacing:.16em;
+    text-transform:uppercase; font-weight:600;
+  }
+  .sub{color:var(--ink-soft);font-style:italic;font-size:15px;margin-top:2px}
+  .rulehair{height:1px;background:linear-gradient(90deg,transparent,var(--rule) 15%,var(--rule) 85%,transparent);margin:14px 0 18px}
+
+  .layout{display:flex;gap:22px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+  .boardcol{flex:0 0 auto}
+  .side{flex:1 1 270px;min-width:250px;max-width:330px}
+
+  /* ---------------- board ---------------- */
+  .board-frame{
+    background:var(--parch-3);
+    border:1px solid var(--rule);
+    box-shadow:0 1px 0 #fff inset, 0 10px 26px rgba(60,40,20,.16);
+    padding:14px 16px 10px; border-radius:3px;
+  }
+  table.board{border-collapse:collapse;touch-action:manipulation}
+  button,select,td.cell{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  body{padding-top:max(22px, env(safe-area-inset-top));padding-bottom:max(60px, env(safe-area-inset-bottom))}
+  .install{max-width:760px;margin:0 auto 16px;padding:10px 14px;border:1px solid var(--gold);
+           background:#fbf3e2;border-radius:3px;font-size:14px;line-height:1.5;display:none}
+  .install button{margin-left:8px;padding:2px 9px;font-size:12px}
+  table.board td.cell{
+    width:var(--cs); height:var(--cs); padding:0;
+    border:1px solid #cdbb9f; background:var(--parch);
+    position:relative; cursor:default;
+  }
+  table.board td.cell.dark{background:var(--parch-2)}
+  td.counter-s{box-shadow:inset 0 -4px 0 -1px rgba(47,36,24,.5)}
+  td.counter-n{box-shadow:inset 0 4px 0 -1px rgba(120,96,60,.55)}
+  .coord{color:var(--ink-soft);font-size:12px;text-align:center;width:22px;height:22px;
+         font-variant:small-caps;letter-spacing:.06em}
+
+  .stone{
+    position:absolute; inset:11%; border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    transition:transform .12s ease;
+  }
+  .stone.s{background:radial-gradient(circle at 34% 28%,#5d4a33,#2c2116 70%);
+           box-shadow:0 2px 3px rgba(0,0,0,.35), 0 0 0 1px #1b140d inset}
+  .stone.n{background:radial-gradient(circle at 34% 28%,#fffdf6,#ddd0b4 72%);
+           box-shadow:0 2px 3px rgba(0,0,0,.22), 0 0 0 1px #a9977a inset}
+  .stone.pick{transform:scale(1.1)}
+  td.selectable .stone{cursor:pointer}
+  td.selectable:hover .stone{transform:scale(1.07)}
+  td.sel{outline:2px solid var(--gold); outline-offset:-2px}
+
+  .dot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+       border-radius:50%;pointer-events:none}
+  td.t1 .dot{width:26%;height:26%;background:rgba(74,107,50,.62)}
+  td.t2 .dot{width:26%;height:26%;background:rgba(165,118,42,.72)}
+  td.t3 .dot{width:26%;height:26%;background:rgba(142,50,34,.68)}
+  td.t1,td.t2,td.t3{cursor:pointer}
+  td.t1:hover{background:rgba(74,107,50,.20)}
+  td.t2:hover{background:rgba(165,118,42,.22)}
+  td.t3:hover{background:rgba(142,50,34,.20)}
+  .costtag{position:absolute;right:2px;bottom:0;font-size:10px;color:var(--ink-soft);
+           pointer-events:none;font-variant:small-caps}
+  td.lastfrom{background:rgba(165,118,42,.13)}
+  td.lastto{outline:2px dashed rgba(165,118,42,.85);outline-offset:-3px}
+  td.taken::after{content:"";position:absolute;inset:16%;border-radius:50%;
+                  border:2px solid var(--red);opacity:.85}
+  td.peril{background:rgba(142,50,34,.26)}
+
+  /* ---------------- panels ---------------- */
+  .panel{background:var(--parch-3);border:1px solid var(--rule);border-radius:3px;
+         padding:13px 15px;margin-bottom:14px;
+         box-shadow:0 1px 0 #fff inset,0 4px 14px rgba(60,40,20,.10)}
+  .panel h2{margin:0 0 8px;font-size:13px;letter-spacing:.16em;text-transform:uppercase;
+            font-weight:600;color:var(--ink-soft)}
+  .ledger-row{display:flex;align-items:center;justify-content:space-between;
+              padding:7px 0;border-bottom:1px dotted var(--rule)}
+  .ledger-row:last-child{border-bottom:none}
+  .who{display:flex;align-items:center;gap:9px;font-size:15px}
+  .pip{width:15px;height:15px;border-radius:50%;display:inline-block}
+  .pip.s{background:radial-gradient(circle at 34% 28%,#5d4a33,#2c2116 70%)}
+  .pip.n{background:radial-gradient(circle at 34% 28%,#fffdf6,#ddd0b4 72%);border:1px solid #a9977a}
+  .tally{font-family:ui-monospace,Menlo,monospace;font-size:19px;color:var(--red);
+         letter-spacing:2px;min-height:22px}
+  .tally.clear{color:var(--green);font-size:13px;font-family:inherit;font-style:italic;letter-spacing:0}
+  .hands{font-size:13px;color:var(--ink-soft)}
+
+  .status{font-size:15px;line-height:1.45;min-height:52px}
+  .status b{color:var(--red)}
+  .status .ok{color:var(--green)}
+
+  .log{max-height:186px;overflow-y:auto;font-family:ui-monospace,Menlo,monospace;
+       font-size:12px;line-height:1.7;color:var(--ink-soft)}
+  .log div{white-space:nowrap}
+  .log .s{color:var(--ink)}
+  .log em{color:var(--red);font-style:normal}
+
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button,select{
+    font-family:inherit;font-size:13px;padding:6px 13px;border-radius:2px;
+    border:1px solid var(--rule);background:var(--parch);color:var(--ink);cursor:pointer;
+  }
+  button:hover:not(:disabled),select:hover{background:#fff7e6}
+  button:disabled{opacity:.45;cursor:default}
+  label.ctl{font-size:12px;color:var(--ink-soft);font-variant:small-caps;letter-spacing:.06em}
+
+  details.rules{margin-top:20px}
+  details.rules summary{cursor:pointer;font-variant:small-caps;letter-spacing:.1em;
+                        color:var(--ink-soft);font-size:14px}
+  .rules-body{columns:2;column-gap:30px;font-size:14px;line-height:1.6;margin-top:12px}
+  .rules-body p{margin:0 0 10px;break-inside:avoid}
+  .rules-body b{font-variant:small-caps;letter-spacing:.04em}
+  @media(max-width:760px){.rules-body{columns:1}}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);
+          margin-top:9px;justify-content:center}
+  .legend span{display:flex;align-items:center;gap:5px}
+  .swatch{width:11px;height:11px;border-radius:50%;display:inline-block}
+  footer{text-align:center;margin-top:26px;color:var(--ink-soft);font-size:12px;font-style:italic}
+  .intro{max-width:760px;margin:0 auto 18px;text-align:center;font-size:15px;line-height:1.55;color:var(--ink-soft)}
+  .ledger-row.turn .who{font-weight:700}
+  .ledger-row.turn .who::after{content:"to move";font-size:11px;font-weight:400;font-variant:small-caps;
+       letter-spacing:.08em;color:var(--gold);margin-left:2px}
+  .modehelp{font-size:12px;color:var(--ink-soft);font-style:italic;margin-top:8px;line-height:1.45}
+  .modehelp:empty{display:none}
+  .status .who-to{font-weight:600;color:var(--ink)}
+  .rules-body h3{font-size:14px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;
+       color:var(--ink-soft);margin:6px 0 6px;break-after:avoid}
+  .rules-body code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+  .nojs{max-width:760px;margin:0 auto 18px;padding:14px 18px;border:2px solid var(--red);
+        background:#fff4e6;border-radius:3px;font-size:15px;line-height:1.55}
+  .nojs b{color:var(--red)}
+  @media(max-width:520px){
+    body{padding:14px 8px 40px}
+    .board-frame{padding:10px 8px 8px}
+    .coord{width:18px;font-size:11px}
+    .side{max-width:none}
+    .intro{font-size:14px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Vardhen</h1>
+    <div class="sub">The counting-house game of Gullor: reach the far counter, and pay for the haste</div>
+  </header>
+  <div class="rulehair"></div>
+
+  <p class="intro">A game for two players. Bring one of your stones onto the far edge of the board and keep
+  it there until your next turn. You may move a stone farther than one square, but every extra square is
+  a debt, and debts are paid with whole turns in which you can do nothing else. New to the game? The rules
+  are just below the board and take about three minutes to read.</p>
+
+  <div class="install" id="install">
+    <b>Play it like an app:</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>.
+    Vardhen will get its own icon, open full screen, and work without an internet connection.
+    <button id="install-x" type="button">Dismiss</button>
+  </div>
+
+  <div class="nojs" id="nojs">
+    <b>The board has not loaded.</b> Vardhen needs JavaScript. Open this page in Safari, Chrome,
+    Firefox or Edge with JavaScript switched on, and reload it.
+  </div>
+
+  <div class="layout">
+    <div class="boardcol">
+      <div class="board-frame">
+        <table class="board" id="board"></table>
+        <div class="legend">
+          <span><i class="swatch" style="background:rgba(74,107,50,.62)"></i>one pace, free</span>
+          <span><i class="swatch" style="background:rgba(165,118,42,.72)"></i>two paces, 1 vardh</span>
+          <span><i class="swatch" style="background:rgba(142,50,34,.68)"></i>three paces, 3 vardhen</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="panel">
+        <h2>The Ledger</h2>
+        <div class="ledger-row" id="n-row">
+          <div class="who"><i class="pip n"></i><span id="n-name">North</span>
+            <span class="hands" id="n-hands"></span>
+            <span class="hands" id="n-jub" style="font-style:italic"></span></div>
+          <div class="tally" id="n-tally"></div>
+        </div>
+        <div class="ledger-row" id="s-row">
+          <div class="who"><i class="pip s"></i><span id="s-name">South</span>
+            <span class="hands" id="s-hands"></span>
+            <span class="hands" id="s-jub" style="font-style:italic"></span></div>
+          <div class="tally" id="s-tally"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Standing</h2>
+        <div class="status" id="status">&nbsp;</div>
+      </div>
+
+      <div class="panel">
+        <h2>Table</h2>
+        <div class="controls">
+          <button id="reckon" style="display:none;border-color:var(--red);color:var(--red)">Retire a vardh</button>
+          <button id="jubilee" style="display:none;border-color:var(--gold);color:var(--gold)">Declare a jubilee</button>
+          <button id="newgame">New game</button>
+          <button id="undo">Take back</button>
+          <label class="ctl">Opponent
+            <select id="level">
+              <option value="-1">A friend, same screen</option>
+              <option value="0">A friend, by post</option>
+              <option value="1">Apprentice (easiest)</option>
+              <option value="2" selected>Clerk</option>
+              <option value="3">Factor</option>
+              <option value="4">Master</option>
+              <option value="5">Lord of the House (hardest)</option>
+            </select>
+          </label>
+          <label class="ctl" title="Leave this on for the standard game. Switch it off to play the strict count, a harder variant with no jubilee.">
+            <input type="checkbox" id="szarnek" checked> Jubilee (standard)</label>
+          <span id="corrbox" style="display:none">
+            <label class="ctl">North plays
+              <input id="corrmove" size="9" placeholder="d6d4" autocomplete="off"></label>
+            <button id="corrgo">Apply</button>
+          </span>
+        </div>
+        <div class="modehelp" id="modehelp"></div>
+      </div>
+
+      <div class="panel">
+        <h2>The Day Book</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </div>
+
+  <details class="rules" open>
+    <summary>How to play</summary>
+    <div class="rules-body">
+      <h3>The board</h3>
+      <p>Eight files (columns, <b>a</b> to <b>h</b>) by seven ranks (rows, <b>1</b> to <b>7</b>). Each
+      player has <b>twelve stones</b>, called <b>hands</b>, filling the middle six squares of the two rows
+      nearest them. The row at your own edge of the board is your <b>counter</b>. Dark is <b>South</b>,
+      sits at rank 1, and moves first. Light is <b>North</b>, at rank 7. Both outside files and all four
+      corner squares start empty.</p>
+
+      <h3>The aim</h3>
+      <p>Get one of your hands onto your opponent's counter and have it still standing there when your
+      next turn begins. That is the <b>Crossing</b>, and it wins the game. You also win if your opponent
+      has no hands left, though in practice almost every game ends with a Crossing.</p>
+
+      <h3>A turn, in this order</h3>
+      <p><b>First:</b> if one of your hands stands on your opponent's counter as your turn begins, you
+      have won. <b>Second:</b> if you owe any <b>vardhen</b> (notes of debt, one is a <b>vardh</b>), you
+      must pay off exactly one, and that is your entire turn. This is a <b>reckoning</b>. You may not
+      move, even if your opponent is about to win. <b>Third:</b> otherwise, you move.</p>
+
+      <h3>The move</h3>
+      <p>Move one hand up to three squares, in straight steps up, down, left or right, through empty
+      squares only. No diagonals, no jumping. One square is free. Two squares puts <b>one</b> vardh on
+      your ledger. Three squares puts <b>three</b> on it. You are always charged for the shortest route
+      to the square you chose. The point is not distance: two squares at once cover no more ground than
+      two single moves. What you buy is that both squares happen before your opponent can reply.</p>
+
+      <h3>The Press (capturing)</h3>
+      <p>After your hand lands, look at each enemy hand directly beside it (not diagonally). Count how
+      many of your hands touch that enemy hand, and how many of its own side touch it. If yours
+      outnumber its friends <b>by two or more</b>, it is captured and removed. Several can be captured
+      at once. Only the hand that just arrived can spring a press: a hand that walks into a dangerous
+      spot of its own accord is safe until an enemy arrives next to it.</p>
+      <p>One consequence matters a great deal. On an edge or corner square, which includes both whole
+      counters and both outside files, a hand with even one friend beside it can never be captured.
+      Two hands arriving side by side on the enemy counter cannot be stopped.</p>
+
+      <h3>The Jubilee</h3>
+      <p>Once per game, each player may declare a <b>jubilee</b> instead of taking their turn. Every
+      vardh on the table is wiped out, <b>both</b> players' debts together. Because it uses up your whole
+      turn, it does not save you once an enemy hand is already standing on your counter: you clear your
+      debt and the intruder is still there. Use it earlier, to get clear before a threat arrives. (The
+      <b>strict count</b> is the same game with no jubilee; untick the box to play it.)</p>
+
+      <h3>Draws</h3>
+      <p>A player with no legal move and no debt passes. Two passes in a row end the game drawn.</p>
+
+      <h3>Using this board</h3>
+      <p>Click one of your hands. The squares it can reach are marked: green costs nothing, gold costs
+      one vardh, red costs three (the small number shows the cost). Click a marked square to move. When
+      you owe a debt, click anywhere on the board or the <b>Retire a vardh</b> button to pay it. Red
+      shading on a counter square means an enemy hand is standing on it and must be captured at once.
+      <b>Take back</b> undoes your last move. The <b>Day Book</b> records the game: <b>+1</b> and
+      <b>+3</b> mark bought moves.</p>
+      <p><b>Opponents.</b> Play the computer at five strengths, from Apprentice to Lord of the House.
+      Choose <b>A friend, same screen</b> to take turns at one computer. Choose <b>A friend, by
+      post</b> to play someone far away: you play South here and type in North's moves as they send
+      them (for example <code>d6d4</code>, or <code>reckon</code>, or <code>jubilee</code>), and you
+      send yours from the Day Book.</p>
+
+      <h3>Words of the table</h3>
+      <p>A hand that reaches the enemy counter alone is an <b>intruder</b> and can be answered; one that
+      arrives beside a friend is <b>seated</b> and cannot. Spending three vardhen on a move that wins
+      before the debt comes due is <b>dying in debt</b>, and perfectly honourable. Moving one free square
+      when you could have bought two, just to keep your ledger clear, is <b>standing clerk</b>. Declaring
+      a jubilee with no debt of your own, purely to wipe out your opponent's, is <b>paying their
+      debts</b>, and is considered an expensive insult.</p>
+
+      <h3>Playing it well</h3>
+      <p><b>Your corners are the game.</b> The two empty corners of your counter are open from the first
+      move. Fill them early with single free steps; once a hole in your counter is ringed by your own
+      hands, nothing can reach it. An innocent move like <code>g1-g2</code> can open a winning square for
+      your opponent a few turns later.</p>
+      <p><b>But do not seal more than your corners.</b> Since edge pairs cannot be captured, two cautious
+      players can each build a wall the other can never touch, and the game stalls. Seal the corners,
+      keep the middle live.</p>
+      <p><b>Never be in debt when an answer is needed.</b> An intruder must be captured on the very turn
+      it lands. If you owe even one vardh, you must pay it instead, and you lose.</p>
+      <p><b>Two squares is a timing tool; three is a finishing move.</b> Buy two when the tempo wins
+      something right now: completing a capture, closing a hole, seating a companion beside your
+      intruder. A three-square sprint down an empty outside file to an open corner is a real threat all
+      game long.</p>
+      <p><b>Advance in pairs.</b> A lone hand in the open needs only two enemies around it to be taken.
+      A hand with a friend beside it needs three, and on an edge it cannot be taken at all.</p>
+      <p><b>The middle rank locks.</b> A hand stepping into the space between the armies leaves its
+      supporter behind and arrives alone, so the enemy's second row can take it. Both sides tend to halt
+      one row apart. The way through is a square whose every neighbour is already filled: nothing can
+      arrive beside a hand standing there, so it cannot be pressed.</p>
+      <p><b>A counter square with only one empty neighbour can be entered but not held.</b> You must
+      come in through that one gap, so you always arrive alone and get taken. To hold ground on the enemy
+      counter you need two empty squares side by side.</p>
+
+      <h3>Where it comes from</h3>
+      <p>Vardhen is played slowly, for small stakes or none, in the counting-houses of Gullor, a merchant
+      principality that has spent seventy years paying off a war indemnity. A game whose whole strategy is
+      the difference between owing and paying is, in Gullor, a game about the weather. Tradition credits
+      a counting-house mistress named Waedra Malzhan with inventing it to teach apprentices patience.
+      House Szarnek disputes this, and always has.</p>
+    </div>
+  </details>
+
+  <footer>Vardhen. Designed by Quintus Valerius.</footer>
+</div>
+
+<script>
+/* ==== VARDHEN CORE ==== */
+const W = 8, H = 7, RANKS = 2, STEP_MAX = 3, PRESS = 2, FILL = 6;  /* eight files, twelve hands a side, centred */
+const COST = [0, 0, 1, 3];
+let JUBILEE = true;           /* the Jubilee is the standard rule; untick it for the strict count */
+const EMPTY = 0, SOUTH = 1, NORTH = 2;
+const other = p => p === SOUTH ? NORTH : SOUTH;
+
+const NB = (() => {
+  const t = [];
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W, y = (i / W) | 0, v = [];
+    if (x > 0) v.push(i - 1);
+    if (x < W - 1) v.push(i + 1);
+    if (y > 0) v.push(i - W);
+    if (y < H - 1) v.push(i + W);
+    t.push(v);
+  }
+  return t;
+})();
+const COUNTER = {
+  [SOUTH]: Array.from({length: W}, (_, x) => x),
+  [NORTH]: Array.from({length: W}, (_, x) => (H - 1) * W + x)
+};
+
+function initial() {
+  const b = new Int8Array(W * H);
+  const lo = (W - FILL) >> 1;
+  for (let k = 0; k < RANKS; k++)
+    for (let x = lo; x < lo + FILL; x++) {
+      b[k * W + x] = SOUTH;
+      b[(H - 1 - k) * W + x] = NORTH;
+    }
+  return {board: b, turn: SOUTH, notes: {1: 0, 2: 0},
+          jub: {1: false, 2: false}, ply: 0, quiet: 0};
+}
+
+function cloneState(s) {
+  return {board: Int8Array.from(s.board), turn: s.turn,
+          notes: {1: s.notes[1], 2: s.notes[2]},
+          jub: {1: s.jub[1], 2: s.jub[2]}, ply: s.ply, quiet: s.quiet};
+}
+
+function count(s, p) { let n = 0; for (let i = 0; i < s.board.length; i++) if (s.board[i] === p) n++; return n; }
+
+function crossing(s, p) { return COUNTER[other(p)].some(i => s.board[i] === p); }
+
+/* legal moves: ['reckon'] or [from,to,dist] triples */
+function legalMoves(s) {
+  const jub = (JUBILEE && !s.jub[s.turn] && (s.notes[SOUTH] || s.notes[NORTH]))
+              ? [JUB] : [];
+  if (s.notes[s.turn] > 0) return [RECKON].concat(jub);
+  const b = s.board, me = s.turn, out = jub.slice();
+  for (let src = 0; src < b.length; src++) {
+    if (b[src] !== me) continue;
+    const dist = new Map([[src, 0]]);
+    let frontier = [src];
+    for (let d = 0; d < STEP_MAX; d++) {
+      const next = [];
+      for (const cur of frontier)
+        for (const n of NB[cur])
+          if (b[n] === EMPTY && !dist.has(n)) {
+            dist.set(n, d + 1);
+            out.push({from: src, to: n, d: d + 1});
+            next.push(n);
+          }
+      frontier = next;
+      if (!frontier.length) break;
+    }
+  }
+  return out;
+}
+const RECKON = {reckon: true};
+const JUB = {jubilee: true};
+
+/* returns {result: SOUTH|NORTH|'draw'|null, taken:[idx]} ; mutates s */
+function applyMove(s, mv) {
+  const me = s.turn, foe = other(me), b = s.board;
+  s.ply++;
+  let taken = [];
+  if (mv.reckon) {
+    s.notes[me]--; s.quiet++;
+  } else if (mv.jubilee) {
+    s.notes[SOUTH] = 0; s.notes[NORTH] = 0; s.jub[me] = true; s.quiet++;
+  } else {
+    b[mv.from] = EMPTY;
+    b[mv.to] = me;
+    s.notes[me] += COST[mv.d];
+    for (const a of NB[mv.to]) {
+      if (b[a] !== foe) continue;
+      let A = 0, D = 0;
+      for (const c of NB[a]) { if (b[c] === me) A++; else if (b[c] === foe) D++; }
+      if (A >= D + PRESS) taken.push(a);
+    }
+    for (const a of taken) b[a] = EMPTY;
+    s.quiet = taken.length ? 0 : s.quiet + 1;
+    if (count(s, foe) === 0) return {result: me, taken};
+  }
+  s.turn = foe;
+  if (crossing(s, foe)) return {result: foe, taken};
+  /* Safety valves so a pathological game terminates. NOT rules of the game:
+     an earlier cap of 60 quiet plies manufactured draws that do not exist. */
+  if (s.quiet >= 250 || s.ply >= 1200) return {result: 'draw', taken};
+  return {result: null, taken};
+}
+
+/* ==== ENGINE ==== */
+const INF = 1e9, EXACT = 0, LOWER = 1, UPPER = 2;
+const Wt = {mat: 100, adv: 7, lead: 22, note: 40, hole: 14};
+
+function evaluate(s) {
+  const b = s.board;
+  let matS = 0, matN = 0, advS = 0, advN = 0, leadS = 0, leadN = 0;
+  for (let i = 0; i < b.length; i++) {
+    const v = b[i]; if (!v) continue;
+    const y = (i / W) | 0;
+    if (v === SOUTH) { matS++; advS += y; if (y > leadS) leadS = y; }
+    else { const p = H - 1 - y; matN++; advN += p; if (p > leadN) leadN = p; }
+  }
+  let holeS = 0, holeN = 0;
+  for (const i of COUNTER[SOUTH]) if (b[i] !== SOUTH) holeS++;
+  for (const i of COUNTER[NORTH]) if (b[i] !== NORTH) holeN++;
+  const v = Wt.mat * (matS - matN) + Wt.adv * (advS - advN) + Wt.lead * (leadS - leadN)
+          - Wt.note * (s.notes[SOUTH] - s.notes[NORTH]) - Wt.hole * (holeS - holeN);
+  return s.turn === SOUTH ? v : -v;
+}
+
+function keyOf(s) {
+  let k = '';
+  const b = s.board;
+  for (let i = 0; i < b.length; i++) k += b[i];
+  return k + '|' + s.turn + '|' + s.notes[1] + '|' + s.notes[2]
+           + '|' + (s.jub[1] ? 1 : 0) + (s.jub[2] ? 1 : 0);
+}
+
+function captureGain(s, to) {
+  const me = s.turn, foe = other(me), b = s.board;
+  let n = 0;
+  for (const a of NB[to]) {
+    if (b[a] !== foe) continue;
+    let A = 1, D = 0;                       /* +1: the arriving hand */
+    for (const c of NB[a]) { if (b[c] === me) A++; else if (b[c] === foe) D++; }
+    if (A >= D + PRESS) n++;
+  }
+  return n;
+}
+
+function orderMoves(s, moves, ttmove) {
+  const goal = new Set(COUNTER[other(s.turn)]);
+  const scored = moves.map(m => {
+    if (m.reckon || m.jubilee) return [0, m];
+    if (ttmove && ttmove.from === m.from && ttmove.to === m.to) return [-1e6, m];
+    let sc = 10 * m.d;
+    if (goal.has(m.to)) sc -= 5000;
+    sc -= 100 * captureGain(s, m.to);
+    return [sc, m];
+  });
+  scored.sort((a, b) => a[0] - b[0]);
+  return scored.map(p => p[1]);
+}
+
+function terminalScore(res, side, ply) {
+  if (res === 'draw') return 0;
+  return res === side ? INF - ply : -(INF - ply);
+}
+
+class Engine {
+  constructor(depth) { this.depth = depth; this.tt = new Map(); this.nodes = 0; }
+  search(s, depth, alpha, beta) {
+    this.nodes++;
+    const key = keyOf(s);
+    const hit = this.tt.get(key);
+    let ttmove = null;
+    if (hit) {
+      ttmove = hit.mv;
+      if (hit.depth >= depth) {
+        if (hit.flag === EXACT) return hit.val;
+        if (hit.flag === LOWER && hit.val > alpha) alpha = hit.val;
+        else if (hit.flag === UPPER && hit.val < beta) beta = hit.val;
+        if (alpha >= beta) return hit.val;
+      }
+    }
+    if (depth <= 0) return evaluate(s);
+    let moves = legalMoves(s);
+    if (!moves.length) moves = [{pass: true}];
+    if (moves.length > 1) moves = orderMoves(s, moves, ttmove);
+    const side = s.turn, a0 = alpha;
+    let best = -INF, bestmv = moves[0];
+    for (const mv of moves) {
+      const child = cloneState(s);
+      const r = mv.pass ? (child.turn = other(child.turn), {result: null})
+                        : applyMove(child, mv);
+      const val = r.result !== null ? terminalScore(r.result, side, child.ply)
+                                    : -this.search(child, depth - 1, -beta, -alpha);
+      if (val > best) {
+        best = val; bestmv = mv;
+        if (best > alpha) { alpha = best; if (alpha >= beta) break; }
+      }
+    }
+    const flag = (best > a0 && best < beta) ? EXACT : (best >= beta ? LOWER : UPPER);
+    if (this.tt.size < 400000) this.tt.set(key, {depth, flag, val: best, mv: bestmv});
+    return best;
+  }
+  choose(s) {
+    const moves = legalMoves(s);
+    if (!moves.length) return {pass: true};
+    if (moves.length === 1) return moves[0];
+    const side = s.turn;
+    let bestmv = moves[0];
+    for (let d = 1; d <= this.depth; d++) {
+      const ordered = orderMoves(s, moves, bestmv);
+      let best = -INF, pool = [], alpha = -INF;
+      for (const mv of ordered) {
+        const child = cloneState(s);
+        const r = applyMove(child, mv);
+        const val = r.result !== null ? terminalScore(r.result, side, child.ply)
+                                      : -this.search(child, d - 1, -INF, -alpha);
+        if (val > best) { best = val; pool = [mv]; if (val > alpha) alpha = val; }
+        else if (val === best) pool.push(mv);
+      }
+      bestmv = pool[(Math.random() * pool.length) | 0];
+      if (Math.abs(best) > INF / 2) break;
+    }
+    return bestmv;
+  }
+}
+
+/* ==== EXPORT FOR HEADLESS CROSS-CHECK ==== */
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {W, H, EMPTY, SOUTH, NORTH, other, initial, cloneState, count,
+                    crossing, legalMoves, applyMove, Engine, COUNTER, RECKON, JUB,
+                    setJubilee: v => { JUBILEE = v; }};
+}
+
+/* ==== INTERFACE ==== */
+if (typeof document !== 'undefined') (function () {
+  const FILES = 'abcdefgh';
+  const NAME = {[SOUTH]: 'South', [NORTH]: 'North'};
+  let state, history, sel = null, targets = new Map(), over = null, lastMove = null,
+      justTaken = [], busy = false, passes = 0, gen = 0;
+
+  const $ = id => document.getElementById(id);
+  const cellName = i => FILES[i % W] + (((i / W) | 0) + 1);
+  const mode = () => +$('level').value;          /* -1 same screen, 0 by post, 1..5 engine */
+  const isHuman = side => side === SOUTH || mode() === -1;
+  const humanToMove = () => !over && !busy && isHuman(state.turn);
+
+  const MODEHELP = {
+    '-1': 'Two players at one screen. Take turns clicking; the board shows whose move it is.',
+    '0': 'You play South here. Type North\'s moves as they arrive (d6d4, reckon, jubilee) and send yours from the Day Book.'
+  };
+
+  function newGame() {
+    gen++;
+    state = initial(); history = []; sel = null; targets.clear();
+    over = null; lastMove = null; justTaken = []; busy = false; passes = 0;
+    $('log').innerHTML = '';
+    $('corrbox').style.display = 'none';
+    draw(); advise();
+  }
+
+  function say(html) { $('status').innerHTML = html; }
+
+  function note(txt, cls) {
+    const d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.innerHTML = txt;
+    $('log').appendChild(d);
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+
+  function tally(n) {
+    if (!n) return '<span class="tally clear">clear</span>';
+    let out = '';
+    for (let i = 0; i < n; i++) out += (i % 5 === 4) ? '̸' : '|';
+    return out;
+  }
+
+  function buildTargets() {
+    targets.clear();
+    if (sel === null || !humanToMove()) return;
+    for (const m of legalMoves(state))
+      if (!m.reckon && !m.jubilee && m.from === sel) {
+        const prev = targets.get(m.to);
+        if (prev === undefined || m.d < prev) targets.set(m.to, m.d);
+      }
+  }
+
+  function draw() {
+    const t = $('board');
+    const wrapW = document.querySelector('.wrap').clientWidth;
+    const frame = getComputedStyle(document.querySelector('.board-frame'));
+    const pad = parseFloat(frame.paddingLeft) + parseFloat(frame.paddingRight) + 2;
+    t.style.setProperty('--cs', Math.max(28, Math.min(58, Math.floor((wrapW - pad - 26 - W - 14) / W))) + 'px');
+    buildTargets();
+    const canPick = humanToMove() && state.notes[state.turn] === 0;
+    let html = '';
+    for (let y = H - 1; y >= 0; y--) {
+      html += '<tr><td class="coord">' + (y + 1) + '</td>';
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x, v = state.board[i];
+        const cls = ['cell'];
+        if ((x + y) % 2) cls.push('dark');
+        if (y === 0) cls.push('counter-s');
+        if (y === H - 1) cls.push('counter-n');
+        if (lastMove && lastMove.from === i) cls.push('lastfrom');
+        if (lastMove && lastMove.to === i) cls.push('lastto');
+        if (justTaken.includes(i)) cls.push('taken');
+        if (i === sel) cls.push('sel');
+        if (targets.has(i)) cls.push('t' + targets.get(i));
+        if (!over && ((y === 0 && v === NORTH) || (y === H - 1 && v === SOUTH))) cls.push('peril');
+        if (canPick && v === state.turn) cls.push('selectable');
+        html += '<td class="' + cls.join(' ') + '" data-i="' + i + '">';
+        if (v === SOUTH) html += '<div class="stone s' + (i === sel ? ' pick' : '') + '"></div>';
+        else if (v === NORTH) html += '<div class="stone n' + (i === sel ? ' pick' : '') + '"></div>';
+        else if (targets.has(i)) {
+          html += '<div class="dot"></div>';
+          const d = targets.get(i);
+          if (d > 1) html += '<span class="costtag">' + (d === 2 ? '1' : '3') + '</span>';
+        }
+        html += '</td>';
+      }
+      html += '</tr>';
+    }
+    html += '<tr><td class="coord"></td>';
+    for (let x = 0; x < W; x++) html += '<td class="coord">' + FILES[x] + '</td>';
+    html += '</tr>';
+    t.innerHTML = html;
+
+    $('s-tally').innerHTML = tally(state.notes[SOUTH]);
+    $('n-tally').innerHTML = tally(state.notes[NORTH]);
+    $('s-hands').textContent = count(state, SOUTH) + ' hands';
+    $('n-hands').textContent = count(state, NORTH) + ' hands';
+    $('s-row').classList.toggle('turn', !over && state.turn === SOUTH);
+    $('n-row').classList.toggle('turn', !over && state.turn === NORTH);
+    const m = mode();
+    $('n-name').textContent = m === -1 ? 'North' : (m === 0 ? 'North (by post)' : 'North (computer)');
+    $('s-name').textContent = m === -1 ? 'South' : 'South (you)';
+    $('modehelp').textContent = MODEHELP[String(m)] || '';
+    $('undo').disabled = !history.length || busy;
+    const mine = humanToMove();
+    $('reckon').style.display = (mine && state.notes[state.turn] > 0) ? '' : 'none';
+    $('jubilee').style.display =
+      (mine && JUBILEE && !state.jub[state.turn] && (state.notes[SOUTH] || state.notes[NORTH]))
+      ? '' : 'none';
+    $('s-jub').textContent = JUBILEE ? (state.jub[SOUTH] ? 'jubilee spent' : 'jubilee in hand') : '';
+    $('n-jub').textContent = JUBILEE ? (state.jub[NORTH] ? 'jubilee spent' : 'jubilee in hand') : '';
+
+    for (const td of t.querySelectorAll('td.cell')) td.onclick = () => onCell(+td.dataset.i);
+  }
+
+  function describe(mv, side) {
+    const who = side === SOUTH ? 'S' : 'N';
+    if (mv.pass) return who + ' &nbsp;passes';
+    if (mv.reckon) return who + ' &nbsp;reckoning';
+    if (mv.jubilee) return who + ' &nbsp;<em>JUBILEE</em>';
+    const paces = mv.d === 1 ? '' : (mv.d === 2 ? ' <em>+1</em>' : ' <em>+3</em>');
+    return who + ' &nbsp;' + cellName(mv.from) + '-' + cellName(mv.to) + paces;
+  }
+
+  function finish(result) {
+    over = result;
+    draw();
+    if (result === 'draw') {
+      say('<b>Drawn.</b> The table breaks up with nothing settled.');
+      note('. drawn.');
+      return;
+    }
+    const loser = other(result);
+    const how = count(state, loser) === 0 ? ' takes the last of ' + NAME[loser] + '\'s hands.'
+                                           : ' makes the Crossing.';
+    if (mode() === -1) say('<span class="ok"><b>' + NAME[result] + how + '</b></span> The house is theirs.');
+    else if (result === SOUTH) say('<span class="ok"><b>South' + how + '</b></span> The house is yours.');
+    else say('<b>North' + how + '</b> Settle up, or press Take back and try another line.');
+    note('. ' + NAME[result] + ' wins.');
+  }
+
+  /* returns true if the game ended */
+  function commit(mv) {
+    history.push({s: cloneState(state), passes});
+    const side = state.turn;
+    let r;
+    if (mv.pass) {
+      state.turn = other(state.turn); state.ply++; passes++;
+      r = {result: passes >= 2 ? 'draw' : null, taken: []};
+    } else {
+      passes = 0;
+      r = applyMove(state, mv);
+    }
+    lastMove = (mv.reckon || mv.jubilee || mv.pass) ? null : mv;
+    justTaken = r.taken;
+    let line = describe(mv, side);
+    if (r.taken.length) line += ' &nbsp;<em>presses ' + r.taken.map(cellName).join(', ') + '</em>';
+    note(line, side === SOUTH ? 's' : '');
+    sel = null;
+    if (r.result !== null) { finish(r.result); return true; }
+    draw();
+    return false;
+  }
+
+  function advise() {
+    if (over) return;
+    const me = state.turn, foe = other(me);
+    const lead = mode() === -1 ? '<span class="who-to">' + NAME[me] + ' to move.</span> ' : '';
+    const threat = COUNTER[me].some(i => state.board[i] === foe);
+    if (threat && state.notes[me] > 0)
+      say(lead + '<b>' + NAME[foe] + ' stands on your counter and you are in debt.</b> ' +
+          'You must reckon, and you cannot answer. This is how the game is lost.');
+    else if (threat)
+      say(lead + '<b>' + NAME[foe] + ' stands on your counter.</b> Capture that hand this turn or lose.');
+    else if (state.notes[me] > 0)
+      say(lead + 'You owe ' + state.notes[me] + (state.notes[me] === 1 ? ' vardh' : ' vardhen') +
+          '. This turn is a reckoning: click the board to pay one off.');
+    else if (state.ply === 0)
+      say(lead + 'South opens. Click one of your dark hands to see where it can go.');
+    else say(lead + 'Your move. Choose a hand.');
+  }
+
+  /* hand the turn to whoever is next */
+  function next() {
+    if (over) return;
+    if (!isHuman(state.turn)) { machineTurn(); return; }
+    if (!legalMoves(state).length) {
+      say(NAME[state.turn] + ' has no legal move and passes.');
+      if (commit({pass: true})) return;
+      next();
+      return;
+    }
+    advise();
+  }
+
+  function machineTurn() {
+    if (mode() === 0) {                       /* by post: await a typed move */
+      busy = false; draw();
+      $('corrbox').style.display = '';
+      say('<b>North to move.</b> Enter the move you have been sent, then Apply.');
+      $('corrmove').focus();
+      return;
+    }
+    $('corrbox').style.display = 'none';
+    busy = true; draw();
+    say('North is thinking…');
+    const g = gen;
+    setTimeout(() => {
+      if (g !== gen) return;
+      const e = new Engine(mode());
+      const mv = e.choose(state);
+      busy = false;
+      if (!commit(mv)) next();
+    }, 90);
+  }
+
+  function corrPlay() {
+    if (over || state.turn !== NORTH || mode() !== 0) return;
+    const t = $('corrmove').value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!t) return;
+    const legal = legalMoves(state);
+    let mv = null;
+    if (t === 'reckon' || t === 'reckoning') mv = legal.find(m => m.reckon) || null;
+    else if (t === 'jubilee' || t === 'jub') mv = legal.find(m => m.jubilee) || null;
+    else if (t === 'pass') mv = legal.length ? null : {pass: true};
+    else {
+      const ix = q => (q.length < 2 || FILES.indexOf(q[0]) < 0) ? -1
+                    : (parseInt(q.slice(1), 10) - 1) * W + FILES.indexOf(q[0]);
+      const f = ix(t.slice(0, 2)), g2 = ix(t.slice(2, 4));
+      const cands = legal.filter(m => m.from === f && m.to === g2);
+      cands.sort((x, y) => x.d - y.d);
+      mv = cands[0] || null;
+    }
+    if (!mv) { say('<b>That is not a legal move for North.</b> Check it and try again.'); return; }
+    $('corrmove').value = '';
+    $('corrbox').style.display = 'none';
+    if (!commit(mv)) next();
+  }
+
+  function step(mv) { if (!commit(mv)) next(); }
+
+  function onCell(i) {
+    if (!humanToMove()) return;
+    const me = state.turn;
+    if (state.notes[me] > 0) { step(RECKON); return; }
+    if (targets.has(i)) { step({from: sel, to: i, d: targets.get(i)}); return; }
+    if (state.board[i] === me) { sel = (sel === i ? null : i); draw(); advise(); }
+    else { sel = null; draw(); }
+  }
+
+  $('corrgo').addEventListener('click', corrPlay);
+  $('corrmove').addEventListener('keydown', e => { if (e.key === 'Enter') corrPlay(); });
+  $('newgame').onclick = newGame;
+  $('szarnek').onchange = () => { JUBILEE = $('szarnek').checked; newGame(); };
+  $('jubilee').onclick = () => {
+    if (!humanToMove()) return;
+    if (!JUBILEE || state.jub[state.turn]) return;
+    if (!state.notes[SOUTH] && !state.notes[NORTH]) return;
+    step(JUB);
+  };
+  $('reckon').onclick = () => {
+    if (!humanToMove() || state.notes[state.turn] === 0) return;
+    step(RECKON);
+  };
+  $('undo').onclick = () => {
+    if (!history.length || busy) return;
+    gen++;
+    /* step back to the most recent decision a person made */
+    let h = history.pop();
+    while (!isHuman(h.s.turn) && history.length) h = history.pop();
+    state = h.s; passes = h.passes;
+    const l = $('log');
+    while (l.children.length > history.length) l.removeChild(l.lastChild);
+    sel = null; over = null; lastMove = null; justTaken = [];
+    $('corrbox').style.display = 'none';
+    draw();
+    if (!isHuman(state.turn)) next(); else advise();
+  };
+  $('level').onchange = () => {
+    gen++; busy = false; sel = null;
+    $('corrbox').style.display = 'none';
+    draw();
+    next();
+  };
+  window.addEventListener('resize', () => { if (state) draw(); });
+
+  newGame();
+  const nj = $('nojs'); if (nj) nj.style.display = 'none';
+
+  /* Home Screen hint: iPhone and iPad in a browser tab, not yet installed, not dismissed */
+  const standalone = window.navigator.standalone === true ||
+                     (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('vardhen-install-dismissed') === '1'; } catch (e) {}
+  if (ios && !standalone && !dismissed) $('install').style.display = 'block';
+  $('install-x').onclick = () => {
+    $('install').style.display = 'none';
+    try { localStorage.setItem('vardhen-install-dismissed', '1'); } catch (e) {}
+  };
+})();
+
+/* offline play once installed */
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+</script>
+</body>
+</html>
