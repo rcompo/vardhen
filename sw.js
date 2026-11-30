@@ -1,6 +1,6 @@
 /* Vardhen offline worker: keeps the game playable without a connection.
    Bump CACHE whenever any file below changes, so phones pick up the new copy. */
-const CACHE = 'vardhen-v2';
+const CACHE = 'vardhen-v3';
 const FILES = ['./', './index.html', './manifest.webmanifest',
                './icons/apple-touch-icon.png', './icons/icon-192.png',
                './icons/icon-512.png', './icons/icon-512-maskable.png'];

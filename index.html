@@ -101,6 +101,8 @@
   td.taken::after{content:"";position:absolute;inset:16%;border-radius:50%;
                   border:2px solid var(--red);opacity:.85}
   td.peril{background:rgba(142,50,34,.26)}
+  table.board td.cell.midrank{background-image:repeating-linear-gradient(45deg,rgba(165,118,42,.16) 0 2px,transparent 2px 7px)}
+  .swatch.hatch{border-radius:2px;background:repeating-linear-gradient(45deg,rgba(165,118,42,.55) 0 2px,transparent 2px 4px)}
 
   /* ---------------- panels ---------------- */
   .panel{background:var(--parch-3);border:1px solid var(--rule);border-radius:3px;
@@ -205,6 +207,7 @@
           <span><i class="swatch" style="background:rgba(74,107,50,.62)"></i>one pace, free</span>
           <span><i class="swatch" style="background:rgba(165,118,42,.72)"></i>two paces, 1 vardh</span>
           <span><i class="swatch" style="background:rgba(142,50,34,.68)"></i>three paces, 3 vardhen</span>
+          <span id="diaglegend" style="display:none"><i class="swatch hatch"></i>Diagonal Rank: paces from here may slant</span>
         </div>
       </div>
     </div>
@@ -252,6 +255,8 @@
           </label>
           <label class="ctl" title="Leave this on for the standard game. Switch it off to play the strict count, a harder variant with no jubilee.">
             <input type="checkbox" id="szarnek" checked> Jubilee (standard)</label>
+          <label class="ctl" title="Optional rule: any pace taken from a square on rank 4, the middle row, may be diagonal.">
+            <input type="checkbox" id="diagonal"> Diagonal Rank</label>
           <span id="corrbox" style="display:none">
             <label class="ctl">North plays
               <input id="corrmove" size="9" placeholder="d6d4" autocomplete="off"></label>
@@ -313,6 +318,16 @@
       debt and the intruder is still there. Use it earlier, to get clear before a threat arrives. (The
       <b>strict count</b> is the same game with no jubilee; untick the box to play it.)</p>
 
+      <h3>The Diagonal Rank (optional)</h3>
+      <p>Tick <b>Diagonal Rank</b> to play with one more rule. Any pace taken from a square on
+      <b>rank 4</b>, the middle row, may be diagonal instead of straight. A diagonal pace counts as
+      one pace like any other, so it may be free, or part of a two- or three-pace move that you pay for
+      as usual. Only paces <i>leaving</i> rank 4 may slant: a hand on rank 3 that steps up to rank 4 may
+      then turn diagonally in the same move, but cannot reach rank 4 by a diagonal. The square stepped
+      to must be empty; the squares beside the diagonal do not matter. Captures do not change: only
+      hands directly beside one another, never diagonally, count for the Press. On the board the
+      middle rank is hatched while this rule is on, and every opponent plays by it.</p>
+
       <h3>Draws</h3>
       <p>A player with no legal move and no debt passes. Two passes in a row end the game drawn.</p>
 
@@ -322,7 +337,8 @@
       you owe a debt, click anywhere on the board or the <b>Retire a vardh</b> button to pay it. Red
       shading on a counter square means an enemy hand is standing on it and must be captured at once.
       <b>Take back</b> undoes your last move. The <b>Day Book</b> records the game: <b>+1</b> and
-      <b>+3</b> mark bought moves.</p>
+      <b>+3</b> mark bought moves. With the Diagonal Rank on, the hatched middle row shows where
+      diagonal paces may begin.</p>
       <p><b>Opponents.</b> Play the computer at six strengths, from Apprentice to Highlord of the House. Highlord thinks for a few seconds a move and reads much further ahead than the others.
       Choose <b>A friend, same screen</b> to take turns at one computer. Choose <b>A friend, by
       post</b> to play someone far away: you play South here and type in North's moves as they send
@@ -393,6 +409,17 @@ const NB = (() => {
   }
   return t;
 })();
+/* The Diagonal Rank (optional): any pace taken from a square on the middle rank (rank 4)
+   may be diagonal, counting as one pace. Only movement changes; the Press stays orthogonal. */
+let DIAGONAL = false;
+const MID = (H - 1) >> 1;
+const MNB = NB.map((v, i) => {
+  const x = i % W, y = (i / W) | 0, m = v.slice();
+  if (y === MID)
+    for (const dy of [-1, 1]) for (const dx of [-1, 1])
+      if (x + dx >= 0 && x + dx < W) m.push((y + dy) * W + x + dx);
+  return m;
+});
 const COUNTER = {
   [SOUTH]: Array.from({length: W}, (_, x) => x),
   [NORTH]: Array.from({length: W}, (_, x) => (H - 1) * W + x)
@@ -425,7 +452,7 @@ function legalMoves(s) {
   const jub = (JUBILEE && !s.jub[s.turn] && (s.notes[SOUTH] || s.notes[NORTH]))
               ? [JUB] : [];
   if (s.notes[s.turn] > 0) return [RECKON].concat(jub);
-  const b = s.board, me = s.turn, out = jub.slice();
+  const b = s.board, me = s.turn, out = jub.slice(), NBM = DIAGONAL ? MNB : NB;
   for (let src = 0; src < b.length; src++) {
     if (b[src] !== me) continue;
     const dist = new Map([[src, 0]]);
@@ -433,7 +460,7 @@ function legalMoves(s) {
     for (let d = 0; d < STEP_MAX; d++) {
       const next = [];
       for (const cur of frontier)
-        for (const n of NB[cur])
+        for (const n of NBM[cur])
           if (b[n] === EMPTY && !dist.has(n)) {
             dist.set(n, d + 1);
             out.push({from: src, to: n, d: d + 1});
@@ -629,6 +656,13 @@ const Highlord = (function () {
   /* geometry */
   const NBF = new Int8Array(N * 4), NBN = new Int8Array(N);
   for (let i = 0; i < N; i++) for (const n of NB[i]) NBF[i * 4 + NBN[i]++] = n;
+  /* movement neighbours under the Diagonal Rank: orthogonal, plus diagonals from the middle rank */
+  const DGF = new Int8Array(N * 8), DGN = new Int8Array(N);
+  for (let i = 0; i < N; i++) for (const n of MNB[i]) DGF[i * 8 + DGN[i]++] = n;
+  let MVF = NBF, MVN = NBN, MVS = 4;              /* the movement table in force */
+  function setMovement() {
+    if (DIAGONAL) { MVF = DGF; MVN = DGN; MVS = 8; } else { MVF = NBF; MVN = NBN; MVS = 4; }
+  }
   const CROW = new Int8Array(N);              /* whose counter a cell lies on */
   for (let x = 0; x < W; x++) { CROW[x] = SOUTH; CROW[(H - 1) * W + x] = NORTH; }
   const RANK = new Int8Array(N);
@@ -705,8 +739,8 @@ const Highlord = (function () {
       while (qh < qt) {
         const c = q[qh], d = qd[qh++];
         if (d === STEP_MAX) continue;
-        for (let k = 0, o = c * 4; k < NBN[c]; k++) {
-          const nb = NBF[o + k];
+        for (let k = 0, o = c * MVS; k < MVN[c]; k++) {
+          const nb = MVF[o + k];
           if (b[nb] === 0 && seen[nb] !== stamp) {
             seen[nb] = stamp; q[qt] = nb; qd[qt++] = d + 1;
             MOVES[base + n++] = src | (nb << 6) | ((d + 1) << 12);
@@ -811,8 +845,8 @@ const Highlord = (function () {
     for (let i = 0; i < N; i++) { if (b[i] === side) { dist[i] = 0; bq[qt++] = i; } else dist[i] = 99; }
     while (qh < qt) {
       const c = bq[qh++], nd = dist[c] + 1;
-      for (let k = 0, o = c * 4; k < NBN[c]; k++) {
-        const n = NBF[o + k];
+      for (let k = 0, o = c * MVS; k < MVN[c]; k++) {
+        const n = MVF[o + k];
         if (b[n] === 0 && dist[n] > nd) { dist[n] = nd; bq[qt++] = n; }
       }
     }
@@ -1031,6 +1065,9 @@ const Highlord = (function () {
   function choose(s, opts) {
     opts = opts || {};
     const ms = opts.ms || 2500, maxDepth = opts.maxDepth || 40;
+    setMovement();
+    const rules = (JUBILEE ? 1 : 0) + (DIAGONAL ? 2 : 0);
+    if (rules !== lastRules) { ttFlag.fill(0); history.fill(0); lastRules = rules; }
     load(s);
     const t0 = now();
     deadline = t0 + ms; aborted = false; nodes = 0;
@@ -1100,10 +1137,10 @@ const Highlord = (function () {
     lastInfo = {depth: info.depth, score: info.score, nodes, ms: now() - t0};
     return toCore(best);
   }
-  let lastInfo = null;
+  let lastInfo = null, lastRules = -1;
 
   return {choose, info: () => lastInfo,
-          _test: {load, gen, make, unmake, MOVES, b, notes, jub, onC, cnt, get turn() { return turn; },
+          _test: {load, gen, setMovement, make, unmake, MOVES, b, notes, jub, onC, cnt, get turn() { return turn; },
                   get hash() { return [hL, hH]; }, RECKON_M, JUB_M, PASS_M, evaluate}};
 })();
 </script>
@@ -1129,7 +1166,7 @@ if (typeof document !== 'undefined') (function () {
     if (worker || workerFailed) return worker;
     try {
       const src = document.getElementById('vardhen-core').textContent +
-        '\nself.onmessage = function (e) { JUBILEE = e.data.jubilee; ' +
+        '\nself.onmessage = function (e) { JUBILEE = e.data.jubilee; DIAGONAL = e.data.diagonal; ' +
         'var mv = Highlord.choose(e.data.state, {ms: e.data.ms}); ' +
         'self.postMessage({id: e.data.id, mv: mv}); };';
       worker = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
@@ -1144,7 +1181,7 @@ if (typeof document !== 'undefined') (function () {
     if (!w) { onMain(); return; }
     w.onmessage = e => { if (e.data.id === g) done(e.data.mv); };
     w.onerror = () => { workerFailed = true; worker = null; onMain(); };
-    w.postMessage({id: g, jubilee: JUBILEE, ms: HIGHLORD_MS,
+    w.postMessage({id: g, jubilee: JUBILEE, diagonal: DIAGONAL, ms: HIGHLORD_MS,
                    state: {board: Array.from(state.board), turn: state.turn,
                            notes: {1: state.notes[1], 2: state.notes[2]},
                            jub: {1: state.jub[1], 2: state.jub[2]}}});
@@ -1214,6 +1251,7 @@ if (typeof document !== 'undefined') (function () {
         if (justTaken.includes(i)) cls.push('taken');
         if (i === sel) cls.push('sel');
         if (targets.has(i)) cls.push('t' + targets.get(i));
+        if (DIAGONAL && y === MID) cls.push('midrank');
         if (!over && ((y === 0 && v === NORTH) || (y === H - 1 && v === SOUTH))) cls.push('peril');
         if (canPick && v === state.turn) cls.push('selectable');
         html += '<td class="' + cls.join(' ') + '" data-i="' + i + '">';
@@ -1233,6 +1271,7 @@ if (typeof document !== 'undefined') (function () {
     html += '</tr>';
     t.innerHTML = html;
 
+    $('diaglegend').style.display = DIAGONAL ? '' : 'none';
     $('s-tally').innerHTML = tally(state.notes[SOUTH]);
     $('n-tally').innerHTML = tally(state.notes[NORTH]);
     $('s-hands').textContent = count(state, SOUTH) + ' hands';
@@ -1390,6 +1429,8 @@ if (typeof document !== 'undefined') (function () {
   $('corrmove').addEventListener('keydown', e => { if (e.key === 'Enter') corrPlay(); });
   $('newgame').onclick = newGame;
   $('szarnek').onchange = () => { JUBILEE = $('szarnek').checked; newGame(); };
+  $('diagonal').checked = DIAGONAL;
+  $('diagonal').onchange = () => { DIAGONAL = $('diagonal').checked; newGame(); };
   $('jubilee').onclick = () => {
     if (!humanToMove()) return;
     if (!JUBILEE || state.jub[state.turn]) return;
