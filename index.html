@@ -246,7 +246,8 @@
               <option value="2" selected>Clerk</option>
               <option value="3">Factor</option>
               <option value="4">Master</option>
-              <option value="5">Lord of the House (hardest)</option>
+              <option value="5">Lord of the House</option>
+              <option value="6">Highlord of the House (strongest)</option>
             </select>
           </label>
           <label class="ctl" title="Leave this on for the standard game. Switch it off to play the strict count, a harder variant with no jubilee.">
@@ -322,7 +323,7 @@
       shading on a counter square means an enemy hand is standing on it and must be captured at once.
       <b>Take back</b> undoes your last move. The <b>Day Book</b> records the game: <b>+1</b> and
       <b>+3</b> mark bought moves.</p>
-      <p><b>Opponents.</b> Play the computer at five strengths, from Apprentice to Lord of the House.
+      <p><b>Opponents.</b> Play the computer at six strengths, from Apprentice to Highlord of the House. Highlord thinks for a few seconds a move and reads much further ahead than the others.
       Choose <b>A friend, same screen</b> to take turns at one computer. Choose <b>A friend, by
       post</b> to play someone far away: you play South here and type in North's moves as they send
       them (for example <code>d6d4</code>, or <code>reckon</code>, or <code>jubilee</code>), and you
@@ -372,7 +373,7 @@
   <footer>Vardhen. Designed by Quintus Valerius.</footer>
 </div>
 
-<script>
+<script id="vardhen-core">
 /* ==== VARDHEN CORE ==== */
 const W = 8, H = 7, RANKS = 2, STEP_MAX = 3, PRESS = 2, FILL = 6;  /* eight files, twelve hands a side, centred */
 const COST = [0, 0, 1, 3];
@@ -606,6 +607,507 @@ if (typeof module !== 'undefined' && module.exports) {
                     setJubilee: v => { JUBILEE = v; }};
 }
 
+/* ==== HIGHLORD OF THE HOUSE ====
+   A stronger opponent, built on the same rules as the core above.
+   From chess engines: Zobrist hashing with a fixed transposition table, make and
+   unmake on one board, iterative deepening under a clock, aspiration windows,
+   principal-variation search, late-move reductions, killer and history move
+   ordering, mate-distance scoring, and a quiescence search that plays out the
+   forcing moves (landings on the counter, captures, forced reckonings, and the
+   one-move answer an intruder demands) before it trusts a static score.
+   From Go programs: the static score reads the board by distance and influence
+   (flood fills through empty cells, as in Zobrist's own Go program), counting
+   who reaches which empty squares first and how near each open hole in a counter
+   lies to the enemy. Null-move pruning is left out on purpose: a turn must be
+   spent in this game, so the null move's assumption is false here. */
+const Highlord = (function () {
+  const N = W * H;
+  const WIN = 1000000, MATE_BOUND = WIN - 4000, INF = 2000000;
+  const RECKON_M = 1 << 20, JUB_M = 1 << 21, PASS_M = 1 << 22;
+  const MAXPLY = 96, MOVECAP = 320, QMAX = 8;
+
+  /* geometry */
+  const NBF = new Int8Array(N * 4), NBN = new Int8Array(N);
+  for (let i = 0; i < N; i++) for (const n of NB[i]) NBF[i * 4 + NBN[i]++] = n;
+  const CROW = new Int8Array(N);              /* whose counter a cell lies on */
+  for (let x = 0; x < W; x++) { CROW[x] = SOUTH; CROW[(H - 1) * W + x] = NORTH; }
+  const RANK = new Int8Array(N);
+  for (let i = 0; i < N; i++) RANK[i] = (i / W) | 0;
+
+  /* Zobrist keys, two 32-bit halves */
+  let seed = 0x2545F491 | 0;
+  const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed | 0; };
+  const ZPL = new Int32Array(3 * N), ZPH = new Int32Array(3 * N);
+  const ZNL = new Int32Array(3 * 8), ZNH = new Int32Array(3 * 8);
+  const ZJL = new Int32Array(3), ZJH = new Int32Array(3);
+  for (let i = 0; i < 3 * N; i++) { ZPL[i] = rnd(); ZPH[i] = rnd(); }
+  for (let i = 0; i < 24; i++) { ZNL[i] = rnd(); ZNH[i] = rnd(); }
+  for (let i = 0; i < 3; i++) { ZJL[i] = rnd(); ZJH[i] = rnd(); }
+  const ZTL = rnd(), ZTH = rnd();
+
+  /* transposition table */
+  const TT_SIZE = 1 << 19, TT_MASK = TT_SIZE - 1;
+  const ttKey = new Int32Array(TT_SIZE), ttMove = new Int32Array(TT_SIZE),
+        ttScore = new Int32Array(TT_SIZE), ttDepth = new Int8Array(TT_SIZE),
+        ttFlag = new Int8Array(TT_SIZE);      /* 0 empty, 1 exact, 2 lower, 3 upper */
+
+  /* position */
+  const b = new Int8Array(N);
+  const notes = new Int8Array(3), jub = new Int8Array(3), cnt = new Int8Array(3), onC = new Int8Array(3);
+  let turn = SOUTH, passes = 0, hL = 0, hH = 0;
+
+  /* undo */
+  const uNS = new Int8Array(MAXPLY + 4), uNN = new Int8Array(MAXPLY + 4), uJ = new Int8Array(MAXPLY + 4),
+        uP = new Int8Array(MAXPLY + 4), uCapN = new Int8Array(MAXPLY + 4), uCap = new Int8Array((MAXPLY + 4) * 4),
+        uHL = new Int32Array(MAXPLY + 4), uHH = new Int32Array(MAXPLY + 4);
+  const hist = new Int32Array(MAXPLY + 4);
+
+  /* search tables */
+  const MOVES = new Int32Array((MAXPLY + 4) * MOVECAP), MSC = new Int32Array((MAXPLY + 4) * MOVECAP);
+  const killer1 = new Int32Array(MAXPLY + 4), killer2 = new Int32Array(MAXPLY + 4);
+  const history = new Int32Array(3 * 64 * 64);
+
+  let nodes = 0, deadline = 0, aborted = false;
+  const now = () => Date.now();
+
+  function load(s) {
+    hL = 0; hH = 0; cnt[1] = cnt[2] = 0; onC[1] = onC[2] = 0;
+    for (let i = 0; i < N; i++) {
+      const v = s.board[i]; b[i] = v;
+      if (v) {
+        cnt[v]++; hL ^= ZPL[v * N + i]; hH ^= ZPH[v * N + i];
+        if (CROW[i] === 3 - v) onC[v]++;
+      }
+    }
+    turn = s.turn; notes[1] = s.notes[1]; notes[2] = s.notes[2];
+    jub[1] = s.jub[1] ? 1 : 0; jub[2] = s.jub[2] ? 1 : 0; passes = 0;
+    hL ^= ZNL[8 + notes[1]] ^ ZNL[16 + notes[2]]; hH ^= ZNH[8 + notes[1]] ^ ZNH[16 + notes[2]];
+    for (const p of [1, 2]) if (jub[p]) { hL ^= ZJL[p]; hH ^= ZJH[p]; }
+    if (turn === NORTH) { hL ^= ZTL; hH ^= ZTH; }
+  }
+
+  /* move generation: shortest-path BFS up to three paces through empty cells */
+  const seen = new Int32Array(N), q = new Int8Array(N), qd = new Int8Array(N);
+  let stamp = 0;
+  function gen(ply) {
+    const base = ply * MOVECAP, me = turn;
+    let n = 0;
+    const canJub = JUBILEE && !jub[me] && (notes[1] || notes[2]);
+    if (notes[me] > 0) {
+      MOVES[base + n++] = RECKON_M;
+      if (canJub) MOVES[base + n++] = JUB_M;
+      return n;
+    }
+    for (let src = 0; src < N; src++) {
+      if (b[src] !== me) continue;
+      stamp++; seen[src] = stamp;
+      let qh = 0, qt = 0; q[qt] = src; qd[qt++] = 0;
+      while (qh < qt) {
+        const c = q[qh], d = qd[qh++];
+        if (d === STEP_MAX) continue;
+        for (let k = 0, o = c * 4; k < NBN[c]; k++) {
+          const nb = NBF[o + k];
+          if (b[nb] === 0 && seen[nb] !== stamp) {
+            seen[nb] = stamp; q[qt] = nb; qd[qt++] = d + 1;
+            MOVES[base + n++] = src | (nb << 6) | ((d + 1) << 12);
+          }
+        }
+      }
+    }
+    if (canJub) MOVES[base + n++] = JUB_M;
+    return n;
+  }
+
+  /* status after make: 0 play on, 1 side now to move has won, 2 it has lost, 3 drawn */
+  function make(m, ply) {
+    const me = turn, foe = 3 - me;
+    uNS[ply] = notes[1]; uNN[ply] = notes[2]; uJ[ply] = jub[me]; uP[ply] = passes;
+    uHL[ply] = hL; uHH[ply] = hH; uCapN[ply] = 0;
+    hL ^= ZNL[8 + notes[1]] ^ ZNL[16 + notes[2]]; hH ^= ZNH[8 + notes[1]] ^ ZNH[16 + notes[2]];
+    let status = 0;
+    if (m === RECKON_M) { notes[me]--; passes = 0; }
+    else if (m === JUB_M) {
+      notes[1] = 0; notes[2] = 0; passes = 0;
+      if (!jub[me]) { jub[me] = 1; hL ^= ZJL[me]; hH ^= ZJH[me]; }
+    }
+    else if (m === PASS_M) { passes++; }
+    else {
+      const from = m & 63, to = (m >> 6) & 63, d = (m >> 12) & 3;
+      b[from] = 0; b[to] = me;
+      hL ^= ZPL[me * N + from] ^ ZPL[me * N + to]; hH ^= ZPH[me * N + from] ^ ZPH[me * N + to];
+      if (CROW[from] === foe) onC[me]--;
+      if (CROW[to] === foe) onC[me]++;
+      notes[me] += COST[d]; passes = 0;
+      let nc = 0;
+      for (let k = 0, o = to * 4; k < NBN[to]; k++) {
+        const a = NBF[o + k];
+        if (b[a] !== foe) continue;
+        let A = 0, D = 0;
+        for (let j = 0, oa = a * 4; j < NBN[a]; j++) {
+          const c = b[NBF[oa + j]];
+          if (c === me) A++; else if (c === foe) D++;
+        }
+        if (A >= D + PRESS) uCap[ply * 4 + nc++] = a;
+      }
+      for (let j = 0; j < nc; j++) {
+        const a = uCap[ply * 4 + j];
+        b[a] = 0; hL ^= ZPL[foe * N + a]; hH ^= ZPH[foe * N + a];
+        cnt[foe]--; if (CROW[a] === me) onC[foe]--;
+      }
+      uCapN[ply] = nc;
+      if (cnt[foe] === 0) status = 2;
+    }
+    hL ^= ZNL[8 + notes[1]] ^ ZNL[16 + notes[2]] ^ ZTL;
+    hH ^= ZNH[8 + notes[1]] ^ ZNH[16 + notes[2]] ^ ZTH;
+    turn = foe;
+    if (status === 0) {
+      if (onC[foe] > 0) status = 1;
+      else if (passes >= 2) status = 3;
+    }
+    return status;
+  }
+
+  function unmake(m, ply) {
+    turn = 3 - turn;
+    const me = turn, foe = 3 - me;
+    if (m < RECKON_M) {
+      const from = m & 63, to = (m >> 6) & 63;
+      b[to] = 0; b[from] = me;
+      if (CROW[to] === foe) onC[me]--;
+      if (CROW[from] === foe) onC[me]++;
+      for (let j = 0; j < uCapN[ply]; j++) {
+        const a = uCap[ply * 4 + j];
+        b[a] = foe; cnt[foe]++; if (CROW[a] === me) onC[foe]++;
+      }
+    }
+    notes[1] = uNS[ply]; notes[2] = uNN[ply]; jub[me] = uJ[ply]; passes = uP[ply];
+    hL = uHL[ply]; hH = uHH[ply];
+  }
+
+  /* how many hands a move would press, read before making it */
+  function capGain(m) {
+    const from = m & 63, to = (m >> 6) & 63, me = turn, foe = 3 - me;
+    let n = 0;
+    for (let k = 0, o = to * 4; k < NBN[to]; k++) {
+      const a = NBF[o + k];
+      if (b[a] !== foe) continue;
+      let A = 1, D = 0;
+      for (let j = 0, oa = a * 4; j < NBN[a]; j++) {
+        const c = NBF[oa + j];
+        if (c === from || c === to) continue;
+        if (b[c] === me) A++; else if (b[c] === foe) D++;
+      }
+      if (A >= D + PRESS) n++;
+    }
+    return n;
+  }
+
+  /* ---- evaluation: material, ledger, and a Go-style reading of reach ---- */
+  const P = {mat: 100, note: 45, jub: 22, terr: 3, hang: 16, adv: 3,
+             hole: [0, 46, 34, 26, 19, 14, 11, 9, 7, 6, 5, 4, 3, 3, 2, 2]};
+  const dS = new Int8Array(N), dN = new Int8Array(N), bq = new Int8Array(N);
+  function flood(side, dist) {
+    let qh = 0, qt = 0;
+    for (let i = 0; i < N; i++) { if (b[i] === side) { dist[i] = 0; bq[qt++] = i; } else dist[i] = 99; }
+    while (qh < qt) {
+      const c = bq[qh++], nd = dist[c] + 1;
+      for (let k = 0, o = c * 4; k < NBN[c]; k++) {
+        const n = NBF[o + k];
+        if (b[n] === 0 && dist[n] > nd) { dist[n] = nd; bq[qt++] = n; }
+      }
+    }
+  }
+  function evaluate() {
+    flood(SOUTH, dS); flood(NORTH, dN);
+    let sc = P.mat * (cnt[SOUTH] - cnt[NORTH]) - P.note * (notes[SOUTH] - notes[NORTH]);
+    if (JUBILEE) sc += P.jub * (jub[NORTH] - jub[SOUTH]);
+    /* open holes in each counter, weighted by how soon the enemy can stand in them */
+    for (let x = 0; x < W; x++) {
+      const nc = (H - 1) * W + x, scl = x;
+      if (b[nc] === 0 && dS[nc] < 99) sc += P.hole[Math.min(15, dS[nc] + notes[SOUTH])];
+      if (b[scl] === 0 && dN[scl] < 99) sc -= P.hole[Math.min(15, dN[scl] + notes[NORTH])];
+    }
+    for (let i = 0; i < N; i++) {
+      const v = b[i];
+      if (v === 0) {
+        if (dS[i] < dN[i]) sc += P.terr; else if (dN[i] < dS[i]) sc -= P.terr;
+        continue;
+      }
+      const foe = 3 - v, sign = v === SOUTH ? 1 : -1, dE = v === SOUTH ? dN : dS;
+      let F = 0, E = 0, reach = false;
+      for (let k = 0, o = i * 4; k < NBN[i]; k++) {
+        const n = NBF[o + k], c = b[n];
+        if (c === v) F++; else if (c === foe) E++; else if (dE[n] <= STEP_MAX) reach = true;
+      }
+      if (E >= F + 1 && reach) sc -= sign * P.hang;
+      sc += sign * P.adv * (v === SOUTH ? RANK[i] : H - 1 - RANK[i]);
+    }
+    return turn === SOUTH ? sc : -sc;
+  }
+
+  function timeUp() {
+    if ((++nodes & 1023) === 0 && now() > deadline) aborted = true;
+    return aborted;
+  }
+
+  /* ---- quiescence: play out the forcing moves ---- */
+  function qsearch(alpha, beta, ply, qd) {
+    if (timeUp()) return 0;
+    const me = turn, foe = 3 - me;
+    if (onC[foe] > 0) {                              /* an intruder must be answered now */
+      if (notes[me] > 0) return -(WIN - ply - 1);
+      const n = gen(ply), base = ply * MOVECAP;
+      let best = -(WIN - ply - 1);
+      for (let i = 0; i < n; i++) {
+        const m = MOVES[base + i];
+        if (m >= RECKON_M) continue;
+        const st = make(m, ply);
+        let s;
+        if (st === 1) s = -(WIN - ply - 1);
+        else if (st === 2) s = WIN - ply - 1;
+        else if (st === 3) s = 0;
+        else s = ply >= MAXPLY - 2 ? -evaluate() : -qsearch(-beta, -alpha, ply + 1, qd + 1);
+        unmake(m, ply);
+        if (aborted) return 0;
+        if (s > best) { best = s; if (s > alpha) { alpha = s; if (alpha >= beta) break; } }
+      }
+      return best;
+    }
+    if (qd >= QMAX || ply >= MAXPLY - 2) return evaluate();
+    if (notes[me] > 0) {                             /* a forced reckoning, or a jubilee */
+      const n = gen(ply), base = ply * MOVECAP;
+      let best = -INF;
+      for (let i = 0; i < n; i++) {
+        const m = MOVES[base + i];
+        const st = make(m, ply);
+        let s;
+        if (st === 1) s = -(WIN - ply - 1);
+        else if (st === 3) s = 0;
+        else s = -qsearch(-beta, -alpha, ply + 1, qd + 1);
+        unmake(m, ply);
+        if (aborted) return 0;
+        if (s > best) { best = s; if (s > alpha) { alpha = s; if (alpha >= beta) break; } }
+      }
+      return best;
+    }
+    const stand = evaluate();
+    if (stand >= beta) return stand;
+    if (stand > alpha) alpha = stand;
+    const n = gen(ply), base = ply * MOVECAP;
+    let k = 0;
+    for (let i = 0; i < n; i++) {                    /* keep only landings and presses */
+      const m = MOVES[base + i];
+      if (m >= RECKON_M) continue;
+      const to = (m >> 6) & 63;
+      let score = 0;
+      if (CROW[to] === foe) score = 1000;
+      const g = capGain(m);
+      if (g) score += 100 * g;
+      if (!score) continue;
+      MOVES[base + k] = m; MSC[base + k] = score; k++;
+    }
+    let best = stand;
+    for (let i = 0; i < k; i++) {
+      let bi = i;
+      for (let j = i + 1; j < k; j++) if (MSC[base + j] > MSC[base + bi]) bi = j;
+      const m = MOVES[base + bi]; MOVES[base + bi] = MOVES[base + i]; MSC[base + bi] = MSC[base + i];
+      MOVES[base + i] = m;
+      const st = make(m, ply);
+      let s;
+      if (st === 1) s = -(WIN - ply - 1);
+      else if (st === 2) s = WIN - ply - 1;
+      else if (st === 3) s = 0;
+      else s = -qsearch(-beta, -alpha, ply + 1, qd + 1);
+      unmake(m, ply);
+      if (aborted) return 0;
+      if (s > best) { best = s; if (s > alpha) { alpha = s; if (alpha >= beta) break; } }
+    }
+    return best;
+  }
+
+  function scoreToTT(s, ply) { return s > MATE_BOUND ? s + ply : (s < -MATE_BOUND ? s - ply : s); }
+  function scoreFromTT(s, ply) { return s > MATE_BOUND ? s - ply : (s < -MATE_BOUND ? s + ply : s); }
+
+  function orderMoves(ply, n, ttm) {
+    const base = ply * MOVECAP, foe = 3 - turn, side = turn;
+    for (let i = 0; i < n; i++) {
+      const m = MOVES[base + i];
+      let s;
+      if (m === ttm) s = 1 << 30;
+      else if (m >= RECKON_M) s = 0;
+      else {
+        const to = (m >> 6) & 63, from = m & 63;
+        s = 0;
+        if (CROW[to] === foe) s += 1 << 26;
+        const g = capGain(m);
+        if (g) s += (1 << 24) * g;
+        if (m === killer1[ply]) s += 1 << 23;
+        else if (m === killer2[ply]) s += 1 << 22;
+        s += Math.min(history[(side * 64 + from) * 64 + to], (1 << 21) - 1);
+      }
+      MSC[base + i] = s;
+    }
+  }
+
+  function search(depth, alpha, beta, ply) {
+    if (timeUp()) return 0;
+    const me = turn, foe = 3 - me;
+    hist[ply] = hL;
+    for (let j = ply - 2; j >= 0; j -= 2) if (hist[j] === hL) return 0;   /* a repetition goes nowhere */
+    if (onC[foe] > 0 && notes[me] > 0) return -(WIN - ply - 1);
+    if (onC[foe] > 0) depth++;                       /* the intruder extension, as for a check */
+    if (depth <= 0 || ply >= MAXPLY - 4) return qsearch(alpha, beta, ply, 0);
+
+    const slot = hL & TT_MASK;
+    let ttm = 0;
+    if (ttFlag[slot] && ttKey[slot] === hH) {
+      ttm = ttMove[slot];
+      if (ttDepth[slot] >= depth) {
+        const s = scoreFromTT(ttScore[slot], ply), f = ttFlag[slot];
+        if (f === 1) return s;
+        if (f === 2 && s >= beta) return s;
+        if (f === 3 && s <= alpha) return s;
+      }
+    }
+
+    const base = ply * MOVECAP;
+    let n = gen(ply);
+    if (n === 0) { MOVES[base] = PASS_M; n = 1; }
+    orderMoves(ply, n, ttm);
+    const a0 = alpha;
+    let best = -INF, bestm = MOVES[base];
+    for (let i = 0; i < n; i++) {
+      let bi = i;
+      for (let j = i + 1; j < n; j++) if (MSC[base + j] > MSC[base + bi]) bi = j;
+      const m = MOVES[base + bi], ms = MSC[base + bi];
+      MOVES[base + bi] = MOVES[base + i]; MSC[base + bi] = MSC[base + i];
+      MOVES[base + i] = m; MSC[base + i] = ms;
+      const quiet = m < RECKON_M && ms < (1 << 22) && onC[foe] === 0;
+      const st = make(m, ply);
+      let s;
+      if (st === 1) s = -(WIN - ply - 1);
+      else if (st === 2) s = WIN - ply - 1;
+      else if (st === 3) s = 0;
+      else if (i === 0) s = -search(depth - 1, -beta, -alpha, ply + 1);
+      else {
+        const R = (depth >= 3 && i >= 3 && quiet) ? (i >= 12 && depth >= 5 ? 2 : 1) : 0;
+        s = -search(depth - 1 - R, -alpha - 1, -alpha, ply + 1);
+        if (s > alpha && R && !aborted) s = -search(depth - 1, -alpha - 1, -alpha, ply + 1);
+        if (s > alpha && s < beta && !aborted) s = -search(depth - 1, -beta, -alpha, ply + 1);
+      }
+      unmake(m, ply);
+      if (aborted) return 0;
+      if (s > best) {
+        best = s; bestm = m;
+        if (s > alpha) {
+          alpha = s;
+          if (alpha >= beta) {
+            if (quiet) {
+              if (killer1[ply] !== m) { killer2[ply] = killer1[ply]; killer1[ply] = m; }
+              const hi = (me * 64 + (m & 63)) * 64 + ((m >> 6) & 63);
+              history[hi] += depth * depth;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (ttDepth[slot] <= depth || ttKey[slot] !== hH) {
+      ttKey[slot] = hH; ttMove[slot] = bestm; ttDepth[slot] = depth;
+      ttScore[slot] = scoreToTT(best, ply);
+      ttFlag[slot] = best >= beta ? 2 : (best > a0 ? 1 : 3);
+    }
+    return best;
+  }
+
+  function toCore(m) {
+    if (m === RECKON_M) return RECKON;
+    if (m === JUB_M) return JUB;
+    if (m === PASS_M) return {pass: true};
+    return {from: m & 63, to: (m >> 6) & 63, d: (m >> 12) & 3};
+  }
+
+  /* opts: {ms: thinking time, maxDepth} ; returns a move in the core's own shape */
+  function choose(s, opts) {
+    opts = opts || {};
+    const ms = opts.ms || 2500, maxDepth = opts.maxDepth || 40;
+    load(s);
+    const t0 = now();
+    deadline = t0 + ms; aborted = false; nodes = 0;
+    killer1.fill(0); killer2.fill(0);
+    for (let i = 0; i < history.length; i++) history[i] >>= 2;
+
+    const n0 = gen(0);
+    if (n0 === 0) return {pass: true};
+    if (n0 === 1) return toCore(MOVES[0]);
+    let root = [];
+    for (let i = 0; i < n0; i++) root.push({m: MOVES[i], s: Math.random()});
+    /* first ordering: landings and presses, then a random shuffle among the rest */
+    for (const r of root) {
+      if (r.m < RECKON_M) {
+        if (CROW[(r.m >> 6) & 63] === 3 - turn) r.s += 1e6;
+        r.s += 1e4 * capGain(r.m);
+      }
+    }
+    root.sort((a, c) => c.s - a.s);
+
+    let best = root[0].m, prev = 0, info = {depth: 0, score: 0};
+    for (let depth = 1; depth <= maxDepth; depth++) {
+      let alpha = -INF, beta = INF;
+      if (depth >= 4 && Math.abs(prev) < MATE_BOUND) { alpha = prev - 60; beta = prev + 60; }
+      let iterBest = 0, iterScore = -INF, done = false;
+      while (true) {
+        let a = alpha, bestHere = -INF, bm = 0;
+        for (let i = 0; i < root.length; i++) {
+          const m = root[i].m;
+          hist[0] = hL;
+          const st = make(m, 0);
+          let sc;
+          if (st === 1) sc = -(WIN - 1);
+          else if (st === 2) sc = WIN - 1;
+          else if (st === 3) sc = 0;
+          else if (i === 0) sc = -search(depth - 1, -beta, -a, 1);
+          else {
+            sc = -search(depth - 1, -a - 1, -a, 1);
+            if (sc > a && sc < beta && !aborted) sc = -search(depth - 1, -beta, -a, 1);
+          }
+          unmake(m, 0);
+          if (aborted) break;
+          root[i].v = sc;
+          if (sc > bestHere) { bestHere = sc; bm = m; if (sc > a) a = sc; }
+          if (a >= beta) break;
+        }
+        if (aborted) {
+          /* keep a move this iteration has already proven better than the last */
+          if (bm && bestHere > alpha && bestHere > prev && bestHere < beta) { iterBest = bm; iterScore = bestHere; }
+          break;
+        }
+        if (bestHere <= alpha && alpha > -INF) { alpha = -INF; continue; }
+        if (bestHere >= beta && beta < INF) { beta = INF; continue; }
+        iterBest = bm; iterScore = bestHere; done = true;
+        break;
+      }
+      if (iterBest) { best = iterBest; }
+      if (!done) break;
+      prev = iterScore; info = {depth, score: iterScore, nodes};
+      /* best move first next time, the rest by this iteration's scores */
+      for (const r of root) if (r.v === undefined) r.v = -INF;
+      root.sort((x, y) => (y.m === best) - (x.m === best) || y.v - x.v);
+      for (const r of root) r.v = undefined;
+      if (Math.abs(iterScore) > MATE_BOUND) break;
+      if (now() - t0 > ms * 0.5) break;
+    }
+    lastInfo = {depth: info.depth, score: info.score, nodes, ms: now() - t0};
+    return toCore(best);
+  }
+  let lastInfo = null;
+
+  return {choose, info: () => lastInfo,
+          _test: {load, gen, make, unmake, MOVES, b, notes, jub, onC, cnt, get turn() { return turn; },
+                  get hash() { return [hL, hH]; }, RECKON_M, JUB_M, PASS_M, evaluate}};
+})();
+</script>
+<script>
 /* ==== INTERFACE ==== */
 if (typeof document !== 'undefined') (function () {
   const FILES = 'abcdefgh';
@@ -619,12 +1121,42 @@ if (typeof document !== 'undefined') (function () {
   const isHuman = side => side === SOUTH || mode() === -1;
   const humanToMove = () => !over && !busy && isHuman(state.turn);
 
+  /* Highlord thinks in a background worker so the page stays responsive */
+  const HIGHLORD_MS = 3000;
+  let worker = null, workerFailed = false;
+  function cancelThinking() { if (worker && busy) { worker.terminate(); worker = null; } }
+  function getWorker() {
+    if (worker || workerFailed) return worker;
+    try {
+      const src = document.getElementById('vardhen-core').textContent +
+        '\nself.onmessage = function (e) { JUBILEE = e.data.jubilee; ' +
+        'var mv = Highlord.choose(e.data.state, {ms: e.data.ms}); ' +
+        'self.postMessage({id: e.data.id, mv: mv}); };';
+      worker = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+    } catch (err) { workerFailed = true; worker = null; }
+    return worker;
+  }
+  function highlordMove(g, done) {
+    const onMain = () => setTimeout(() => {
+      if (g === gen) done(Highlord.choose(state, {ms: HIGHLORD_MS}));
+    }, 60);
+    const w = getWorker();
+    if (!w) { onMain(); return; }
+    w.onmessage = e => { if (e.data.id === g) done(e.data.mv); };
+    w.onerror = () => { workerFailed = true; worker = null; onMain(); };
+    w.postMessage({id: g, jubilee: JUBILEE, ms: HIGHLORD_MS,
+                   state: {board: Array.from(state.board), turn: state.turn,
+                           notes: {1: state.notes[1], 2: state.notes[2]},
+                           jub: {1: state.jub[1], 2: state.jub[2]}}});
+  }
+
   const MODEHELP = {
     '-1': 'Two players at one screen. Take turns clicking; the board shows whose move it is.',
     '0': 'You play South here. Type North\'s moves as they arrive (d6d4, reckon, jubilee) and send yours from the Day Book.'
   };
 
   function newGame() {
+    cancelThinking();
     gen++;
     state = initial(); history = []; sel = null; targets.clear();
     over = null; lastMove = null; justTaken = []; busy = false; passes = 0;
@@ -813,15 +1345,11 @@ if (typeof document !== 'undefined') (function () {
     }
     $('corrbox').style.display = 'none';
     busy = true; draw();
-    say('North is thinking…');
     const g = gen;
-    setTimeout(() => {
-      if (g !== gen) return;
-      const e = new Engine(mode());
-      const mv = e.choose(state);
-      busy = false;
-      if (!commit(mv)) next();
-    }, 90);
+    const finish = mv => { if (g !== gen) return; busy = false; if (!commit(mv)) next(); };
+    if (mode() === 6) { say('Highlord is thinking…'); highlordMove(g, finish); return; }
+    say('North is thinking…');
+    setTimeout(() => { if (g === gen) finish(new Engine(mode()).choose(state)); }, 90);
   }
 
   function corrPlay() {
@@ -874,6 +1402,7 @@ if (typeof document !== 'undefined') (function () {
   };
   $('undo').onclick = () => {
     if (!history.length || busy) return;
+    cancelThinking();
     gen++;
     /* step back to the most recent decision a person made */
     let h = history.pop();
@@ -887,6 +1416,7 @@ if (typeof document !== 'undefined') (function () {
     if (!isHuman(state.turn)) next(); else advise();
   };
   $('level').onchange = () => {
+    cancelThinking();
     gen++; busy = false; sel = null;
     $('corrbox').style.display = 'none';
     draw();
